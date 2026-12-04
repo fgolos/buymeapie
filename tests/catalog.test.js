@@ -86,7 +86,7 @@ test("invalid query parameters rejected before calling upstream",async()=>{
  await assert.rejects(ops.list_products({offset:-1}),/invalid/);
  assert.equal(calls.length,0);
 });
-test("transport permits only exact catalog GET with no body; existing list paths retained",()=>{
+test("transport permits exact catalog GET and no malformed writes; existing list paths retained",()=>{
  assert.equal(isAllowedShoppingRequest("GET","/unique_items"),true);
  for(const [method,path,body] of [["PUT","/unique_items"],["DELETE","/unique_items/title"],["GET","/unique_items/title"],["GET","/unique_items?limit=1"],["GET","/unique_items",{}],["POST","/unique_items"],["GET","/categories"]]){
   assert.equal(isAllowedShoppingRequest(method,path,body),false);

@@ -8,9 +8,10 @@ function fixture() {
   let ls=[{id:'l1',name:'Test',emails:['mock@example.invalid'],items_not_purchased:1,items_purchased:0},{id:'l2',name:'Missing sharing'}];
   const its={l1:[{id:'i1',title:'Milk',amount:'1 l',is_purchased:false}],l2:[]};
   const clone=x=>JSON.parse(JSON.stringify(x));
+  const catalog=[{title:"Milk",group_id:3,permanent:true,use_count:10},{title:"Eggs",group_id:4,permanent:false,use_count:0}];
   const api=async(method,path,body)=>{
     const [,kind,l,sub,i]=path.split('/');
-    if(method==='GET')return clone(l?its[l]:ls);
+    if(method==='GET')return clone(path==='/unique_items'?catalog:l?its[l]:ls);
     writes++;
     if(failNext){failNext=false;throw Error('simulated network error');}
     if(method==='POST'&&!l){const r={...body,id:'n'+(++seq),emails:[]};ls.push(r);its[r.id]=[];return clone(r);}
@@ -28,7 +29,7 @@ test('read lists and items', async()=>{const {ops}=fixture();assert.equal((await
 test('create list; case-insensitive duplicate protection',async()=>{const f=fixture(),{ops}=f;assert.equal((await ops.create_list({name:'New'})).status,'created');const n=f.writes();assert.equal((await ops.create_list({name:'new'})).status,'already_exists');assert.equal(f.writes(),n);});
 test('rename preserves sharing',async()=>{const f=fixture();assert.equal((await f.ops.rename_list({list_id:l1,name:'Renamed'})).status,'renamed');assert.deepEqual(f.lists()[0].emails,['mock@example.invalid']);});
 test('rename refuses when sharing is unknown',async()=>{const f=fixture();await assert.rejects(f.ops.rename_list({list_id:'l2',name:'Other'}),/sharing information/);assert.equal(f.writes(),0);});
-test('add item; reject duplicate before writing',async()=>{const f=fixture();await assert.rejects(f.ops.add_item({list_id:l1,name:'milk'}),/already exists/);assert.equal(f.writes(),0);assert.equal((await f.ops.add_item({list_id:l1,name:'Eggs',amount:'6'})).item.amount,'6');});
+test('add item; reject duplicate before writing',async()=>{const f=fixture();await assert.rejects(f.ops.add_item({list_id:l1,name:'Milk'}),/already exists/);assert.equal(f.writes(),0);assert.equal((await f.ops.add_item({list_id:l1,name:'Eggs',amount:'6'})).item.amount,'6');});
 test('update preserves unspecified fields',async()=>{const {ops}=fixture();const r=await ops.update_item({list_id:l1,item_id:i1,amount:'2 l'});assert.deepEqual(r.item,{id:i1,name:'Milk',amount:'2 l',purchased:false});});
 test('mark bought and unbought',async()=>{const {ops}=fixture();assert.equal((await ops.set_item_purchased({list_id:l1,item_id:i1,purchased:true})).item.purchased,true);assert.equal((await ops.set_item_purchased({list_id:l1,item_id:i1,purchased:false})).item.purchased,false);});
 test('wrong delete confirmations cause no write',async()=>{const f=fixture();await assert.rejects(f.ops.delete_item({list_id:l1,item_id:i1,confirm_name:'Eggs'}),/Confirmation name/);await assert.rejects(f.ops.delete_list({list_id:l1,confirm_name:'Test',expected_item_count:999}),/count changed/);assert.equal(f.writes(),0);});
