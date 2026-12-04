@@ -1,0 +1,22 @@
+import {put} from "@vercel/blob";
+import {issuer,resource,scope,writeScope,client,redirect,now,random,hash,equal,sign,verify,passwordOK,noStore,form,validClient,normalizeScope} from "../lib/auth.js";
+const cookieName="__Host-bmp_oauth";
+const escape=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function page(res,flow,granted,msg="",status=200){const write=granted.split(" ").includes(writeScope);res.setHeader("Content-Type","text/html; charset=utf-8");return res.status(status).send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Buy Me a Pie authorization</title><body style="font:16px system-ui;max-width:480px;margin:50px auto;padding:20px"><h1>Buy Me a Pie</h1><p>'+ (write?'Allow ChatGPT to read and manage your shopping lists, including adding, editing and deleting items and lists.':'Allow ChatGPT to read your shopping lists. No changes are permitted.')+'</p>'+ (msg?'<p role="alert">'+escape(msg)+'</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="flow" value="'+escape(flow)+'"><label>Personal connection key<br><input name="password" type="password" required autocomplete="current-password" style="width:100%;padding:10px;box-sizing:border-box"></label><p><button type="submit" style="padding:12px">'+(write?'Authorize read and write access':'Authorize read access')+'</button></p></form><p>Use your connection key, not your Buy Me a Pie PIN.</p></body></html>');}
+export default async function(req,res){noStore(res);res.setHeader("Referrer-Policy","same-origin");res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com/connector_platform_oauth_redirect; frame-ancestors 'none'; base-uri 'none'");res.setHeader("X-Frame-Options","DENY");try{
+ if(req.method==="GET"){const q=req.query;const granted=normalizeScope(q.scope??scope); if(!validClient(q.client_id,q.redirect_uri)||q.response_type!=="code"||q.resource!==resource||q.code_challenge_method!=="S256"||typeof q.code_challenge!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge)||typeof q.state!=="string"||!q.state||q.state.length>2048||!granted){console.info("oauth authorize: invalid request");return res.status(400).send("Invalid OAuth authorization request.");}
+ const nonce=random();res.setHeader("Set-Cookie",cookieName+"="+nonce+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600");console.info("oauth authorize: form displayed");return page(res,sign("flow",{exp:now()+600,nonce:hash(nonce),challenge:q.code_challenge,state:q.state,scope:granted}),granted);}
+ if(req.method!=="POST")return res.status(405).end();
+ console.info("oauth authorize: form submitted");
+ const origin=req.headers.origin,site=req.headers["sec-fetch-site"];
+ if((origin!==undefined&&origin!=="null"&&origin!==issuer)||(site!==undefined&&site!=="same-origin"&&site!=="none")){console.info("oauth authorize: origin rejected");return res.status(403).send("Invalid origin.");}
+ const b=form(req);const f=verify("flow",b.flow);const nonce=(req.headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1);const granted=f?normalizeScope(f.scope??scope):null;
+ if(!f||!granted||!nonce||!equal(hash(nonce),f.nonce)){console.info("oauth authorize: session invalid");return res.status(400).send("Authorization session expired. Start again in ChatGPT.");}
+ if(!passwordOK(b.password)){console.info("oauth authorize: key rejected");return page(res,b.flow,granted,"Invalid connection key.",403);}
+ const code=random();const record={exp:now()+120,challenge:f.challenge,client_id:client,redirect_uri:redirect,resource,scope:granted,used:false};
+ await put("codes/"+hash(code)+".json",JSON.stringify(record),{access:"private",addRandomSuffix:false,allowOverwrite:false,contentType:"application/json"});
+ res.setHeader("Set-Cookie",cookieName+"=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+ res.setHeader("Referrer-Policy","no-referrer");
+ const u=new URL(redirect);u.searchParams.set("code",code);u.searchParams.set("state",f.state);u.searchParams.set("iss",issuer);console.info("oauth authorize: code issued; redirecting to fixed callback");return res.redirect(303,u.toString());
+ }catch{console.error("oauth authorize: internal failure");return res.status(503).send("Authorization unavailable. Try again from ChatGPT.");}
+}

@@ -1,0 +1,2 @@
+import {issuer,scopes} from "../lib/auth.js";
+export default function(req,res){if(req.method!=="GET")return res.status(405).end();res.setHeader("Cache-Control","no-store");res.json({issuer,authorization_endpoint:issuer+"/authorize",token_endpoint:issuer+"/token",response_types_supported:["code"],grant_types_supported:["authorization_code"],code_challenge_methods_supported:["S256"],token_endpoint_auth_methods_supported:["none"],scopes_supported:scopes,authorization_response_iss_parameter_supported:true});}

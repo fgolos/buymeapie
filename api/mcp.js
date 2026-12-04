@@ -1,0 +1,35 @@
+import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
+import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {z} from "zod";
+import {accessClaims,issuer,noStore,scope,writeScope} from "../lib/auth.js";
+import {shoppingOps} from "../lib/shopping.js";
+import {connectShoppingAPI} from "../lib/upstream.js";
+const id=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const name=z.string().trim().min(1).max(200);
+const exactName=z.string().min(1).max(200);
+const amount=z.string().max(200);
+const schemas=[
+ ["list_shopping_lists","Read shopping lists, names and counts.",{},false,false,true],
+ ["get_list_items","Read active and purchased items in the specified list. Use a list ID from list_shopping_lists.",{list_id:id},false,false,true],
+ ["create_list","Create a shopping list with a unique name. If the list already exists, return it without changing anything.",{name},true,false,false],
+ ["rename_list","Rename a list; refuse if its existing sharing information is not available. Never change sharing.",{list_id:id,name},true,false,true],
+ ["delete_list","Permanently delete a shopping list and its items. Use only after the user explicitly confirms the exact list name and item count.",{list_id:id,confirm_name:exactName,expected_item_count:z.number().int().min(0)},true,true,false],
+ ["add_item","Add an unpurchased item with a quantity or note. Check existing items first. Reactivate a purchased matching item instead of duplicating it unless the user specifically requests a duplicate.",{list_id:id,name,amount:amount.optional(),allow_duplicate:z.boolean().optional()},true,false,false],
+ ["update_item","Change only the provided name, amount, or purchased fields of an existing item. Preserve unspecified fields.",{list_id:id,item_id:id,name:name.optional(),amount:amount.optional(),purchased:z.boolean().optional()},true,true,true],
+ ["set_item_purchased","Mark an existing item bought (true) or return it to the active list (false), preserving name and amount.",{list_id:id,item_id:id,purchased:z.boolean()},true,false,true],
+ ["delete_item","Permanently remove a specific item. Use only after the user explicitly confirms the exact item name.",{list_id:id,item_id:id,confirm_name:exactName},true,true,false]
+];
+const authChallenge=(required)=>'Bearer resource_metadata="'+issuer+'/.well-known/oauth-protected-resource/mcp", scope="'+required+'"';
+const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path)/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
+export default async function(req,res){noStore(res);const claims=accessClaims(req);if(!claims){res.setHeader("WWW-Authenticate",authChallenge(scope));return res.status(401).json({error:"Unauthorized"});}
+if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).end();}
+const server=new McpServer({name:"buymeapie-mcp",version:"0.3.0"});
+for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas){
+ const required=write?[scope,writeScope]:[scope];
+ server.registerTool(tool,{description,inputSchema,annotations:{readOnlyHint:!write,destructiveHint:destructive,idempotentHint:idempotent,openWorldHint:true},_meta:{securitySchemes:[{type:"oauth2",scopes:required}]}},async args=>{
+ if(write&&!claims.scope.split(" ").includes(writeScope))return {isError:true,content:[{type:"text",text:"Write permission is required. Reauthorize with shopping.read and shopping.write. No change was made."}],_meta:{"mcp/www_authenticate":[authChallenge(required.join(" ")) + ', error="insufficient_scope", error_description="Grant shopping.write to manage your lists"']}};
+ try{const api=await connectShoppingAPI();const result=await shoppingOps(api)[tool](args??{});return {content:[{type:"text",text:JSON.stringify(result)}]};}
+ catch(e){return {isError:true,content:[{type:"text",text:safeError(e)}]};}
+ });
+}
+const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});res.on("close",()=>{void transport.close();void server.close();});try{await server.connect(transport);await transport.handleRequest(req,res,req.body);}catch{if(!res.headersSent)res.status(500).json({jsonrpc:"2.0",id:null,error:{code:-32603,message:"Internal error"}});}}

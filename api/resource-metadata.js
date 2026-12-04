@@ -1,0 +1,2 @@
+import {issuer,resource,scopes} from "../lib/auth.js";
+export default function(req,res){if(req.method!=="GET")return res.status(405).end();res.setHeader("Cache-Control","no-store");res.json({resource,authorization_servers:[issuer],scopes_supported:scopes,bearer_methods_supported:["header"]});}
