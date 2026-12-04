@@ -1,0 +1,117 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {shoppingOps} from "../lib/shopping.js";
+import {catalogWriteOps,catalogProductPath} from "../lib/catalog-write.js";
+import {isAllowedShoppingRequest} from "../lib/upstream.js";
+function fixture(opts={}){
+ const catalog=[{title:"Soy sauce",group_id:3,permanent:true,use_count:10},{title:"Rice",group_id:4,permanent:true,use_count:20},{title:"Chicken",group_id:5,permanent:true,use_count:30},{title:"Bread white",group_id:12,permanent:true,use_count:100},{title:"Unknown",group_id:null,permanent:false,use_count:0},{title:"Unsorted",group_id:0,permanent:false,use_count:1}];
+ const items=structuredClone(opts.items??[]),calls=[];let seq=0;
+ const api=async(method,path,body)=>{
+  calls.push({method,path,body:structuredClone(body)});
+  if(method==="GET"){
+   if(path==="/unique_items"){if(opts.failCatalog)throw Error("catalog unavailable");return structuredClone(catalog);}
+   if(path==="/lists")return [{id:"l1",name:"Synthetic test list"}];
+   if(path==="/lists/l1/items")return structuredClone(items);
+  }
+  if(method==="PUT"&&path.startsWith("/unique_items/")){
+   const title=decodeURIComponent(path.split("/").at(-1)),old=catalog.find(x=>x.title===title);
+   if(opts.ignoreCatalogWrite)return null;
+   if(old)Object.assign(old,body);else catalog.push({title,...body});
+   if(opts.failAfterWrite)throw Error("timeout after write");return null;
+  }
+  if(method==="POST"&&path==="/lists/l1/items"){
+   const p=catalog.find(x=>x.title===body.title);if(!p)throw Error("unintended catalog creation");
+   p.use_count++;if(opts.corruptCategory)p.group_id=0;
+   const r={...body,id:"n"+(++seq)};items.push(r);return structuredClone(r);
+  }
+  if(method==="PUT"&&path.startsWith("/lists/l1/items/")){
+   const r=items.find(x=>x.id===path.split("/").at(-1));if(!r)throw Error("missing item");
+   Object.assign(r,body);return structuredClone(r);
+  }
+  throw Error("unexpected method/path");
+ };
+ return {catalog,items,calls,writes:()=>calls.filter(x=>x.method!=="GET"),shop:shoppingOps(api),ops:catalogWriteOps(api)};
+}
+const l="l1";
+test("old add_item cannot create unknown or case-equivalent catalog entries",async()=>{
+ const f=fixture();for(const name of ["White bread","bread white","BREAD WHITE","Japanese soy sauce"])await assert.rejects(f.shop.add_item({list_id:l,name}),/Catalog /);
+ assert.equal(f.writes().length,0);
+});
+test("no write when catalog read fails or category unknown",async()=>{
+ const f=fixture({failCatalog:true});await assert.rejects(f.shop.add_item({list_id:l,name:"Rice"}),/unavailable/);assert.equal(f.writes().length,0);
+ const g=fixture();await assert.rejects(g.shop.add_item({list_id:l,name:"Unknown"}),/category is unknown/);assert.equal(g.writes().length,0);
+});
+test("canonical add uses real category including existing uncategorized products",async()=>{
+ const f=fixture(),r=await f.shop.add_item({list_id:l,name:"Bread white"});
+ assert.equal(r.catalog_product.group_id,12);assert.deepEqual(f.writes()[0].body,{title:"Bread white",amount:"",is_purchased:false,group_id:12});
+ const u=await f.shop.add_item({list_id:l,name:"Unsorted"});assert.equal(u.catalog_product.group_id,0);assert.equal(f.catalog.length,6);
+});
+test("reactivates a unique exact bought item without resending title or duplicating",async()=>{
+ const f=fixture({items:[{id:"i1",title:"Bread white",amount:"1 loaf",is_purchased:true}]});
+ const r=await f.shop.add_item({list_id:l,name:"Bread white"});
+ assert.equal(r.status,"reactivated");assert.equal(r.item.amount,"1 loaf");assert.equal(f.items.length,1);assert.deepEqual(f.writes()[0].body,{is_purchased:false});
+});
+test("active duplicate and ambiguous purchased matches blocked",async()=>{
+ const a={id:"i1",title:"Rice",amount:"1 kg",is_purchased:false};
+ for(const items of [[a],[{...a,is_purchased:true},{...a,id:"i2",is_purchased:true}],[{...a,title:"rice",is_purchased:true}]]){
+  const f=fixture({items});await assert.rejects(f.shop.add_item({list_id:l,name:"Rice"}),/already exists/);assert.equal(f.writes().length,0);
+ }
+});
+test("renaming requires canonical identity even for case-only changes",async()=>{
+ const f=fixture({items:[{id:"i1",title:"Rice",amount:"1 kg",is_purchased:false}]});
+ for(const name of ["rice","Short grain rice"])await assert.rejects(f.shop.update_item({list_id:l,item_id:"i1",name}),/Catalog /);
+ assert.equal(f.writes().length,0);
+ const r=await f.shop.update_item({list_id:l,item_id:"i1",name:"Chicken"});
+ assert.equal(r.item.name,"Chicken");assert.equal(r.item.amount,"1 kg");assert.equal(r.catalog_product.group_id,5);assert.deepEqual(f.writes()[0].body,{title:"Chicken",group_id:5});
+});
+test("non-name changes use sparse PUT and work on legacy item absent from catalog",async()=>{
+ const f=fixture({items:[{id:"i1",title:"Legacy item",amount:"1",is_purchased:false}],failCatalog:true});
+ const r=await f.shop.update_item({list_id:l,item_id:"i1",amount:"2",purchased:true});
+ assert.equal(r.item.name,"Legacy item");assert.deepEqual(f.writes()[0].body,{amount:"2",is_purchased:true});
+});
+test("reactivation through update cannot create duplicate active entry",async()=>{
+ const f=fixture({items:[{id:"i1",title:"Rice",is_purchased:true},{id:"i2",title:"Rice",is_purchased:false}]});
+ await assert.rejects(f.shop.set_item_purchased({list_id:l,item_id:"i1",purchased:false}),/already has this name/);assert.equal(f.writes().length,0);
+});
+test("category drift on add reports unconfirmed outcome, no retry",async()=>{
+ const f=fixture({corruptCategory:true});await assert.rejects(f.shop.add_item({list_id:l,name:"Rice"}),/outcome unconfirmed/);assert.equal(f.writes().length,1);assert.equal(f.items.length,1);
+});
+test("explicit create requires confirmed exact title and nonzero observed category",async()=>{
+ const f=fixture();
+ for(const [title,confirm_title,group_id] of [["New","Wrong",3],["New","New",0],["New","New",28],["rice","rice",4],[" New"," New",3],["New","New",29]])await assert.rejects(f.ops.create_product({title,confirm_title,group_id}),/Catalog /);
+ assert.equal(f.writes().length,0);
+ const r=await f.ops.create_product({title:"New product",confirm_title:"New product",group_id:3});
+ assert.equal(r.status,"created");assert.equal(f.items.length,0);assert.deepEqual(f.writes()[0].body,{group_id:3,permanent:false,use_count:0});
+ assert.equal((await f.ops.create_product({title:"New product",confirm_title:"New product",group_id:3})).status,"already_exists");assert.equal(f.writes().length,1);
+ await assert.rejects(f.ops.create_product({title:"New product",confirm_title:"New product",group_id:4}),/already exists/);
+});
+test("category change preserves metadata, blocks stale expectation and unobserved group",async()=>{
+ const f=fixture(),args={title:"Rice",confirm_title:"Rice",expected_group_id:4,group_id:3};
+ for(const patch of [{expected_group_id:0},{confirm_title:"rice"},{group_id:0},{group_id:28}])await assert.rejects(f.ops.update_product({...args,...patch}),/Catalog /);
+ assert.equal(f.writes().length,0);
+ const r=await f.ops.update_product(args);assert.equal(r.product.group_id,3);assert.equal(r.product.permanent,true);assert.equal(r.product.use_count,20);assert.deepEqual(f.writes()[0].body,{group_id:3,permanent:true,use_count:20});
+ await assert.rejects(f.ops.update_product(args),/category changed/);assert.equal(f.writes().length,1);
+});
+test("missing metadata blocks category change",async()=>{
+ const f=fixture();delete f.catalog.find(x=>x.title==="Rice").use_count;
+ await assert.rejects(f.ops.update_product({title:"Rice",confirm_title:"Rice",expected_group_id:4,group_id:3}),/metadata incomplete/);assert.equal(f.writes().length,0);
+});
+test("catalog timeout and read-back mismatch never retry",async()=>{
+ for(const opts of [{failAfterWrite:true},{ignoreCatalogWrite:true}]){
+  const f=fixture(opts);await assert.rejects(f.ops.create_product({title:"New",confirm_title:"New",group_id:3}),/outcome unconfirmed/);assert.equal(f.writes().length,1);
+ }
+});
+test("catalog write accepts only exact encoded title and observed fields; no deletion",()=>{
+ const body={group_id:3,permanent:false,use_count:0},path=catalogProductPath("Soy sauce");
+ assert.equal(path,"/unique_items/Soy%20sauce");assert(isAllowedShoppingRequest("PUT",path,body));assert(isAllowedShoppingRequest("PUT",catalogProductPath("茶"),body));
+ for(const name of [".","..","a/b","a\\b","a%b","a\nb"," ","\ud800"])assert.throws(()=>catalogProductPath(name),/Catalog /);
+ for(const bad of ["/unique_items","/unique_items/..","/unique_items/%2E%2E","/unique_items/a%2Fb","/unique_items/a%252Fb","/unique_items/a?x=1","/unique_items/permanent/a"])assert.equal(isAllowedShoppingRequest("PUT",bad,body),false);
+ for(const bad of [{...body,group_id:0},{...body,group_id:29},{...body,permanent:"false"},{...body,use_count:-1},{...body,title:"New"}])assert.equal(isAllowedShoppingRequest("PUT",path,bad),false);
+ assert.equal(isAllowedShoppingRequest("DELETE",path),false);
+});
+test("synthetic 2-to-4 serving mapping reuses broad products, preserves notes/units, skips optional item",async()=>{
+ // Scaling and semantic mapping are performed by the caller, not by MCP.
+ const f=fixture(),ratio=4/2,ingredients=[{title:"Soy sauce",qty:2,unit:"tbsp",note:"Japanese"},{title:"Rice",qty:150,unit:"g",note:"short-grain"},{title:"Chicken",qty:250,unit:"g",note:"boneless thigh"},{title:"Unknown",qty:1,unit:"pinch",note:"optional",optional:true}];
+ for(const x of ingredients.filter(x=>!x.optional))await f.shop.add_item({list_id:l,name:x.title,amount:(x.qty*ratio)+" "+x.unit+"; "+x.note});
+ assert.deepEqual(f.items.map(x=>[x.title,x.amount]),[["Soy sauce","4 tbsp; Japanese"],["Rice","300 g; short-grain"],["Chicken","500 g; boneless thigh"]]);assert.equal(f.catalog.length,6);assert.deepEqual(f.items.map(x=>x.group_id),[3,4,5]);
+});

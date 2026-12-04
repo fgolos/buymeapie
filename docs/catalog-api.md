@@ -1,6 +1,6 @@
 # Product dictionary API discovery
 
-Evidence collected 2026-12-04 from the publicly served first-party web client, without authentication. The client implementation is evidence of request construction and expected fields, not a guarantee of current server behavior. No authenticated catalog response or catalog mutation has yet been executed.
+Evidence collected 2026-12-04 from the publicly served first-party web client, without authentication. The client implementation is evidence of request construction and expected fields, not a guarantee of current server behavior. Authenticated catalog reads subsequently passed in production v0.4.0, including full pagination and category counts. Live catalog mutation remains unverified.
 
 ## Evidence
 
@@ -14,7 +14,7 @@ Evidence collected 2026-12-04 from the publicly served first-party web client, w
 
 | Operation | Observed method and path | Evidence and limitations |
 | --- | --- | --- |
-| Read dictionary | GET /unique_items | Web client loadUnique passes the returned collection to setUniqueItems; iterates values keyed by each record's title. No upstream page parameters in the observed client. Authenticated shape and completeness pending. |
+| Read dictionary | GET /unique_items | Web client loadUnique passes the returned collection to setUniqueItems; iterates values keyed by each record's title. No upstream page parameters in the observed client. Authenticated collection parsing and local pagination verified; UI-wide completeness and inaccessible shared lists remain unverified. |
 | Update color or save dictionary entry | PUT /unique_items/{encoded-title} | updateGroupId sends group_id, permanent and use_count. Title is URI-component encoded; preserve the other fields. Client constructs a new record in updateUniqueByTitle when missing, suggesting upsert; standalone creation is not live verified. |
 | Delete dictionary entry | DELETE /unique_items/{encoded-title} or /unique_items/permanent/{encoded-title} | Client selects permanent path according to the existing record. Global cascade risk confirmed by product help; not implemented. |
 | Add list entry | POST /lists/{list-id}/items | Existing API route. Client derives group_id from existing dictionary title unless explicitly overridden. List creation with a novel title may create dictionary entry; exact category and creation behavior need write UAT. |
@@ -28,14 +28,14 @@ Dictionary identity is the exact case-sensitive title, not a list item ID. The w
 
 The observed web-client palette order is 7..1, 8..28, then 0. Group 0 is unassigned. Nonzero values are color groups, not named food categories; actual entitlement and localized/custom labels are not established. No dedicated category-list endpoint was observed. The read tool reports the web palette plus counts from the returned catalog, separates missing category values and preserves unexpected observed numeric IDs as unknown groups. It does not assert that every color is writable by every account.
 
-## Candidate MCP contract
+## Released read MCP contract
 
 - list_products: local search by substring, optional group_id, offset/limit (1–100 per page), total and next_offset. Each request fetches a fresh upstream collection; pages are not a transactional snapshot.
 - list_categories: palette and actual product counts, unknown category count, explicit entitlement/semantic-label limitations.
 - get_product: exact title lookup, case-equivalent candidate titles if not found; optional bounded usage scan across up to 20 currently visible lists including purchased entries. Failed and unscanned lists are reported. This never establishes global completeness or deletion safety, particularly for inaccessible shared lists.
 
-The existing authenticated transport permits only GET /unique_items (no body, no query or dynamic path) beyond its existing list allowlist. All three tools require shopping.read; no catalog write route is exposed. Existing nine list tools are unchanged.
+Production v0.4.0 permits only GET /unique_items beyond its existing list allowlist. All three read tools require shopping.read. The v0.5.0 candidate adds the strictly validated observed PUT route; see [catalog writes](catalog-writes.md).
 
 ## Verification and release
 
-Offline fixtures are synthetic, based on the observed fields, not captured private responses. Verify the real authenticated catalog collection and counts against the first-party UI before releasing or claiming complete coverage. Read-only discovery cannot demonstrate category assignment, standalone creation, deletion cascade, concurrent update behavior, or hidden shared-list coverage. These require explicitly authorized controlled live experiments, not guessed payloads. Issue #2 owns catalog-aware writes and category assignment; issue #3 owns reviewed audit/cleanup. Do not deploy the candidate or mutate live data merely to discover an undocumented behavior.
+Offline fixtures are synthetic, based on the observed fields, not captured private responses. Authenticated catalog smoke tests and complete local pagination passed; independent comparison with every first-party UI entry was not performed. Read-only discovery cannot demonstrate category assignment, standalone creation, deletion cascade, concurrent update behavior, or hidden shared-list coverage. These require explicitly authorized controlled live experiments, not guessed payloads. Issue #2 owns catalog-aware writes and category assignment; issue #3 owns reviewed audit/cleanup. Do not deploy the candidate or mutate live data merely to discover an undocumented behavior.

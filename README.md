@@ -3,7 +3,8 @@
 An unofficial, self-hosted, single-owner MCP adapter for Buy Me a Pie shopping lists. It is not affiliated with or supported by Buy Me a Pie. The server uses the service's unofficial web API; upstream changes may break it.
 
 ## Features
-- Nine list-management tools plus three read-only catalog tools (`list_products`, `list_categories`, `get_product`).
+- Nine list-management tools, three catalog read tools and two explicit catalog write tools (`create_product`, `update_product`).
+- Server-side exact catalog-title checks on adds and name changes, category-preserving reuse, and unique purchased-item reactivation.
 - OAuth authorization code with PKCE and distinct read/write scopes.
 - Read-back verification of writes, duplicate protection and explicit deletion confirmation.
 - Optional catalog-first shopping and recipe-transfer workflow instructions under `skills/`.
@@ -11,8 +12,8 @@ An unofficial, self-hosted, single-owner MCP adapter for Buy Me a Pie shopping l
 ## Development
 Node.js 22. Run `node --test tests/*.test.js` for offline tests; no account or secrets required. Install runtime dependencies with `npm install` for deployment. See [deployment and security](docs/architecture.md), [UAT](docs/uat.md) and [roadmap](docs/roadmap.md).
 
-The v0.4.0 candidate extends the tested v0.3.0 server with read-only catalog support; authenticated catalog smoke tests are pending. the instance-specific OAuth issuer is configured by `MCP_PUBLIC_ORIGIN`, not hard-coded. It is not a new production deployment. Private app bindings, account data and credentials are deliberately excluded.
+Catalog reads in v0.4.0 passed authenticated production UAT. The v0.5.0 candidate adds guarded catalog writes; live write UAT is pending. The instance-specific OAuth issuer is configured by `MCP_PUBLIC_ORIGIN`. Private app bindings, account data and credentials remain excluded.
 
-Catalog-level mutation and automatic categorized creation are not yet implemented. See [catalog discovery](docs/catalog-api.md). Adding a new title can create a persistent global product, even after deleting a list. Do not import raw ingredient titles blindly.
+New products require explicit creation with a nonzero group already observed on an existing product; `add_item` never implicitly creates a title. Category updates require exact confirmation and expected old group. Global deletion, rename/merge and category CRUD are not exposed. See [catalog discovery](docs/catalog-api.md) and [catalog write contract](docs/catalog-writes.md).
 
 This repository contains source code for inspection; no open-source license has yet been selected. Do not publish credentials or personal shopping data in issues or logs.
