@@ -101,13 +101,14 @@ test("catalog timeout and read-back mismatch never retry",async()=>{
   const f=fixture(opts);await assert.rejects(f.ops.create_product({title:"New",confirm_title:"New",group_id:3}),/outcome unconfirmed/);assert.equal(f.writes().length,1);
  }
 });
-test("catalog write accepts only exact encoded title and observed fields; no deletion",()=>{
+test("catalog write accepts only exact encoded title and observed fields; bodyless deletion only",()=>{
  const body={group_id:3,permanent:false,use_count:0},path=catalogProductPath("Soy sauce");
  assert.equal(path,"/unique_items/Soy%20sauce");assert(isAllowedShoppingRequest("PUT",path,body));assert(isAllowedShoppingRequest("PUT",catalogProductPath("茶"),body));
  for(const name of [".","..","a/b","a\\b","a%b","a\nb"," ","\ud800"])assert.throws(()=>catalogProductPath(name),/Catalog /);
  for(const bad of ["/unique_items","/unique_items/..","/unique_items/%2E%2E","/unique_items/a%2Fb","/unique_items/a%252Fb","/unique_items/a?x=1","/unique_items/permanent/a"])assert.equal(isAllowedShoppingRequest("PUT",bad,body),false);
  for(const bad of [{...body,group_id:0},{...body,group_id:29},{...body,permanent:"false"},{...body,use_count:-1},{...body,title:"New"}])assert.equal(isAllowedShoppingRequest("PUT",path,bad),false);
- assert.equal(isAllowedShoppingRequest("DELETE",path),false);
+ assert.equal(isAllowedShoppingRequest("DELETE",path),true);
+ assert.equal(isAllowedShoppingRequest("DELETE",path,body),false);
 });
 test("synthetic 2-to-4 serving mapping reuses broad products, preserves notes/units, skips optional item",async()=>{
  // Scaling and semantic mapping are performed by the caller, not by MCP.
