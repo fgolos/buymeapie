@@ -11,11 +11,12 @@ const name=z.string().trim().min(1).max(200);
 const exactName=z.string().min(1).max(200);
 const amount=z.string().max(200);
 const schemas=[
+ ["delete_product","Permanently delete an exact global dictionary product and potentially its active/purchased entries across all lists. First call get_product with include_usage:true and show deletion_review and affected lists to the user. Requires explicit approval of exact title, consequences and inaccessible shared-list risk. Pass the unchanged review_hash; blocks incomplete or stale reviews. Never use for deleting a list entry alone.",{title:exactName,confirm_title:exactName,review_hash:z.string().regex(/^[a-f0-9]{64}$/),acknowledge_global_risk:z.literal(true)},true,true,false],
  ["create_product","Explicitly create a global dictionary product with nonzero category observed on an existing product. Search first and obtain explicit confirmation of the exact new title and category. Does not add to a list. Refuses case-equivalent duplicates.",{title:exactName,confirm_title:exactName,group_id:z.number().int().min(1).max(28)},true,false,false],
  ["update_product","Change an existing dictionary product's global color group. Obtain explicit user confirmation of exact title, old and new category. Preserves permanent/use_count; affects all lists. Does not rename/delete.",{title:exactName,confirm_title:exactName,expected_group_id:z.number().int().min(0).max(28),group_id:z.number().int().min(1).max(28)},true,true,false],
  ["list_products","Read the global product dictionary, with local search, group filter and pagination. Exact title is the identity; search is case-insensitive.",{query:z.string().max(200).optional(),group_id:z.number().int().min(0).optional(),offset:z.number().int().min(0).optional(),limit:z.number().int().min(1).max(100).optional()},false,false,true],
  ["list_categories","Read observed product counts by group_id and the web client's color palette. Group 0 is uncategorized; account entitlements and semantic labels are not verified.",{},false,false,true],
- ["get_product","Find a dictionary product by its exact case-sensitive title. Optional usage scan covers accessible lists only, including purchased entries; never proves globally safe deletion.",{title:z.string().min(1).max(1024),include_usage:z.boolean().optional()},false,false,true],
+ ["get_product","Find a dictionary product by its exact case-sensitive title. Optional usage scan covers accessible lists only, including purchased entries; returns deletion_review for explicit global deletion; never proves global coverage.",{title:z.string().min(1).max(1024),include_usage:z.boolean().optional()},false,false,true],
  ["list_shopping_lists","Read shopping lists, names and counts.",{},false,false,true],
  ["get_list_items","Read active and purchased items in the specified list. Use a list ID from list_shopping_lists.",{list_id:id},false,false,true],
  ["create_list","Create a shopping list with a unique name. If the list already exists, return it without changing anything.",{name},true,false,false],
@@ -30,7 +31,7 @@ const authChallenge=(required)=>'Bearer resource_metadata="'+issuer+'/.well-know
 const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path|Catalog )/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
 export default async function(req,res){noStore(res);const claims=accessClaims(req);if(!claims){res.setHeader("WWW-Authenticate",authChallenge(scope));return res.status(401).json({error:"Unauthorized"});}
 if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).end();}
-const server=new McpServer({name:"buymeapie-mcp",version:"0.5.0"});
+const server=new McpServer({name:"buymeapie-mcp",version:"0.5.1"});
 for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas){
  const required=write?[scope,writeScope]:[scope];
  server.registerTool(tool,{description,inputSchema,annotations:{readOnlyHint:!write,destructiveHint:destructive,idempotentHint:idempotent,openWorldHint:true},_meta:{securitySchemes:[{type:"oauth2",scopes:required}]}},async args=>{
