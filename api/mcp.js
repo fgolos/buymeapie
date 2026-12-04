@@ -3,12 +3,16 @@ import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/st
 import {z} from "zod";
 import {accessClaims,issuer,noStore,scope,writeScope} from "../lib/auth.js";
 import {shoppingOps} from "../lib/shopping.js";
+import {catalogOps} from "../lib/catalog.js";
 import {connectShoppingAPI} from "../lib/upstream.js";
 const id=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const name=z.string().trim().min(1).max(200);
 const exactName=z.string().min(1).max(200);
 const amount=z.string().max(200);
 const schemas=[
+ ["list_products","Read the global product dictionary, with local search, group filter and pagination. Exact title is the identity; search is case-insensitive.",{query:z.string().max(200).optional(),group_id:z.number().int().min(0).optional(),offset:z.number().int().min(0).optional(),limit:z.number().int().min(1).max(100).optional()},false,false,true],
+ ["list_categories","Read observed product counts by group_id and the web client's color palette. Group 0 is uncategorized; account entitlements and semantic labels are not verified.",{},false,false,true],
+ ["get_product","Find a dictionary product by its exact case-sensitive title. Optional usage scan covers accessible lists only, including purchased entries; never proves globally safe deletion.",{title:z.string().min(1).max(1024),include_usage:z.boolean().optional()},false,false,true],
  ["list_shopping_lists","Read shopping lists, names and counts.",{},false,false,true],
  ["get_list_items","Read active and purchased items in the specified list. Use a list ID from list_shopping_lists.",{list_id:id},false,false,true],
  ["create_list","Create a shopping list with a unique name. If the list already exists, return it without changing anything.",{name},true,false,false],
@@ -20,15 +24,15 @@ const schemas=[
  ["delete_item","Permanently remove a specific item. Use only after the user explicitly confirms the exact item name.",{list_id:id,item_id:id,confirm_name:exactName},true,true,false]
 ];
 const authChallenge=(required)=>'Bearer resource_metadata="'+issuer+'/.well-known/oauth-protected-resource/mcp", scope="'+required+'"';
-const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path)/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
+const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path|Catalog )/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
 export default async function(req,res){noStore(res);const claims=accessClaims(req);if(!claims){res.setHeader("WWW-Authenticate",authChallenge(scope));return res.status(401).json({error:"Unauthorized"});}
 if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).end();}
-const server=new McpServer({name:"buymeapie-mcp",version:"0.3.0"});
+const server=new McpServer({name:"buymeapie-mcp",version:"0.4.0"});
 for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas){
  const required=write?[scope,writeScope]:[scope];
  server.registerTool(tool,{description,inputSchema,annotations:{readOnlyHint:!write,destructiveHint:destructive,idempotentHint:idempotent,openWorldHint:true},_meta:{securitySchemes:[{type:"oauth2",scopes:required}]}},async args=>{
  if(write&&!claims.scope.split(" ").includes(writeScope))return {isError:true,content:[{type:"text",text:"Write permission is required. Reauthorize with shopping.read and shopping.write. No change was made."}],_meta:{"mcp/www_authenticate":[authChallenge(required.join(" ")) + ', error="insufficient_scope", error_description="Grant shopping.write to manage your lists"']}};
- try{const api=await connectShoppingAPI();const result=await shoppingOps(api)[tool](args??{});return {content:[{type:"text",text:JSON.stringify(result)}]};}
+ try{const api=await connectShoppingAPI();const result=await ({...shoppingOps(api),...catalogOps(api)})[tool](args??{});return {content:[{type:"text",text:JSON.stringify(result)}]};}
  catch(e){return {isError:true,content:[{type:"text",text:safeError(e)}]};}
  });
 }
