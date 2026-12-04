@@ -8,41 +8,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Inspect public client without credentials
-        shell: bash
+      - name: Extract catalog contract evidence from public JavaScript
         run: |
           python3 - <<'PY'
-          import urllib.request, urllib.parse, re, hashlib, json
-          from html.parser import HTMLParser
-          origin="https://app.buymeapie.com"
-          class P(HTMLParser):
-              scripts=[]
-              def handle_starttag(self,tag,attrs):
-                  if tag=="script" and dict(attrs).get("src"): self.scripts.append(dict(attrs)["src"])
-          def read(u):
-              if urllib.parse.urlsplit(u).netloc!="app.buymeapie.com": raise ValueError("outside origin")
-              with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0"}),timeout=12) as r:
-                  if urllib.parse.urlsplit(r.geturl()).netloc!="app.buymeapie.com": raise ValueError("outside origin")
-                  return r.read(4_000_000).decode("utf-8","replace")
-          html=read(origin+"/")
-          p=P(); p.feed(html)
-          print("PUBLIC_SCRIPT_PATHS",json.dumps([urllib.parse.urlsplit(urllib.parse.urljoin(origin,s)).path for s in p.scripts]))
-          for s in p.scripts:
-              u=urllib.parse.urljoin(origin,s)
-              path=urllib.parse.urlsplit(u).path
-              if urllib.parse.urlsplit(u).netloc!="app.buymeapie.com" or re.search(r"jquery|angular(?:-|\.)|bootstrap|moment|underscore|lodash|analytics|yandex",path,re.I): continue
-              try: js=read(u)
-              except Exception as e:
-                  print("FETCH_ERROR",path,type(e).__name__); continue
-              print("SCRIPT",path,"SHA256",hashlib.sha256(js.encode()).hexdigest(),"SIZE",len(js))
-              matches=list(re.finditer(r"""['"](?:https?://app\.buymeapie\.com)?/(?:[A-Za-z0-9_-]+/)*(?:dictionary|unique[^/'"]*|catalog[^/'"]*|products?[^/'"]*|categor[^/'"]*|colors?[^/'"]*|groups?[^/'"]*|lists|items)(?:[A-Za-z0-9_/?&=.:{}+-]*)['"]""",js,re.I))
-              seen=set()
-              for m in matches:
-                  frag=js[max(0,m.start()-110):min(len(js),m.end()+140)].replace("\n"," ")
-                  if frag not in seen:
-                      print("ROUTE",frag[:300]); seen.add(frag)
-                  if len(seen)>=70: break
-              for term in ["uniqueProducts","unique_products","dictionary","color_group","colorGroup","/unique","/products","/categories","/colors"]:
-                  m=re.search(re.escape(term),js,re.I)
-                  if m: print("TERM",term,js[max(0,m.start()-100):m.end()+130].replace("\n"," ")[:250])
+          import urllib.request, re, hashlib
+          origin="https://app.buymeapie.com/javascripts/app/"
+          targets={
+            "services.js":["findGroupId","findUniqueByTitle","loadUniqueItems","setUniqueItems","formatProduct","parseProducts","encoded_title","unique.permanent","group_id","use_count","unique_items","uniqueSaved","uniqueDeleted"],
+            "controllers.js":["group_id","groups","colors","saveUnique","deleteUnique","unique.permanent","use_count","addUnique","new_products"],
+            "app.js":["groups","group_id","colors","uniques","loadUniqueItems"],
+            "config.js":["group","color"]
+          }
+          for filename,terms in targets.items():
+              with urllib.request.urlopen(origin+filename,timeout=12) as r:
+                  js=r.read(1_000_000).decode("utf-8","replace")
+              print("SOURCE",filename,hashlib.sha256(js.encode()).hexdigest())
+              for term in terms:
+                  matches=list(re.finditer(re.escape(term),js,re.I))
+                  print("TERM_COUNT",term,len(matches))
+                  for m in matches[:5]:
+                      frag=js[max(0,m.start()-120):min(len(js),m.end()+340)]
+                      print("EVIDENCE",term," ".join(frag.split())[:520])
           PY
