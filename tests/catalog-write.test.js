@@ -20,7 +20,7 @@ function fixture(opts={}){
    if(opts.failAfterWrite)throw Error("timeout after write");return null;
   }
   if(method==="POST"&&path==="/lists/l1/items"){
-   const p=catalog.find(x=>x.title===body.title);if(!p)throw Error("unintended catalog creation");
+   let p=catalog.find(x=>x.title===body.title);if(!p){if(!opts.explicitCreation)throw Error("unintended catalog creation");p={title:body.title,group_id:opts.wrongNewGroup?0:body.group_id,permanent:false,use_count:0};catalog.push(p);}
    p.use_count++;if(opts.corruptCategory)p.group_id=0;
    const r={...body,id:"n"+(++seq)};items.push(r);return structuredClone(r);
   }
@@ -125,4 +125,18 @@ test("catalog write diagnostics distinguish PUT failure, read-back failure, abse
   if(!puts)return base;if(mode==="read")throw Error("Buy Me a Pie request failed (HTTP 503).");if(mode==="absent")return base;return [...base,{title,group_id:mode==="mismatch"?4:3,permanent:false,use_count:0,deleted:mode==="deleted"}];};
   await assert.rejects(catalogWriteOps(api).create_product({title,confirm_title:title,group_id:3}),e=>pattern.test(e.message)&&!e.message.includes(title)&&!e.message.includes(secret));assert.equal(puts,1);
  }
+});
+
+
+test("explicit categorized add creates missing product and list item; default guard remains",async()=>{
+ const f=fixture({explicitCreation:true});const name="New ingredient",args={list_id:l,name,amount:"2 tbsp",create_missing_product:{confirm_title:name,group_id:3}};
+ await assert.rejects(f.shop.add_item({list_id:l,name}),/does not exist/);
+ for(const a of [{...args,allow_duplicate:true},{...args,create_missing_product:{confirm_title:"Wrong",group_id:3}},{...args,create_missing_product:{confirm_title:name,group_id:0}},{...args,create_missing_product:{confirm_title:name,group_id:28}},{...args,name:"rice",create_missing_product:{confirm_title:"rice",group_id:4}}])await assert.rejects(f.shop.add_item(a),/Catalog /);
+ assert.equal(f.writes().length,0);
+ const r=await f.shop.add_item(args);assert.equal(r.catalog_created,true);assert.equal(r.catalog_product.group_id,3);assert.equal(r.item.amount,"2 tbsp");assert.equal(f.writes().length,1);assert.equal(f.items.length,1);
+ await assert.rejects(f.shop.add_item(args),/already exists/);assert.equal(f.writes().length,1);
+});
+test("explicit categorized add fails closed on upstream wrong category, without retry or cleanup",async()=>{
+ const f=fixture({explicitCreation:true,wrongNewGroup:true}),name="New ingredient";
+ await assert.rejects(f.shop.add_item({list_id:l,name,create_missing_product:{confirm_title:name,group_id:3}}),/outcome unconfirmed/);assert.equal(f.writes().length,1);assert.equal(f.items.length,1);
 });
