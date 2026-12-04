@@ -116,3 +116,13 @@ test("synthetic 2-to-4 serving mapping reuses broad products, preserves notes/un
  for(const x of ingredients.filter(x=>!x.optional))await f.shop.add_item({list_id:l,name:x.title,amount:(x.qty*ratio)+" "+x.unit+"; "+x.note});
  assert.deepEqual(f.items.map(x=>[x.title,x.amount]),[["Soy sauce","4 tbsp; Japanese"],["Rice","300 g; short-grain"],["Chicken","500 g; boneless thigh"]]);assert.equal(f.catalog.length,6);assert.deepEqual(f.items.map(x=>x.group_id),[3,4,5]);
 });
+
+
+test("catalog write diagnostics distinguish PUT failure, read-back failure, absent/deleted title and metadata mismatch without leaking data",async()=>{
+ const title="Synthetic sensitive title",base=[{title:"Existing",group_id:3,permanent:false,use_count:0}],secret="PRIVATE-RAW-RESPONSE";
+ for(const [mode,pattern] of [["http",/PUT: HTTP 403/],["network",/PUT: request or response failure/],["read",/read-back GET: HTTP 503/],["absent",/read-back: exact title absent/],["deleted",/read-back: exact title is a deleted record/],["mismatch",/metadata mismatch \(group_id\)/]]){
+  let puts=0;const api=async(method)=>{if(method==="PUT"){puts++;if(mode==="http")throw Error("Buy Me a Pie request failed (HTTP 403).");if(mode==="network")throw Error(secret);return null;}
+  if(!puts)return base;if(mode==="read")throw Error("Buy Me a Pie request failed (HTTP 503).");if(mode==="absent")return base;return [...base,{title,group_id:mode==="mismatch"?4:3,permanent:false,use_count:0,deleted:mode==="deleted"}];};
+  await assert.rejects(catalogWriteOps(api).create_product({title,confirm_title:title,group_id:3}),e=>pattern.test(e.message)&&!e.message.includes(title)&&!e.message.includes(secret));assert.equal(puts,1);
+ }
+});
