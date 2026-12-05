@@ -1,0 +1,46 @@
+name: Public palette discovery
+on:
+  push:
+    branches: [research-public-color-palette]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect public first-party CSS without account access
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse, re, hashlib
+          from html.parser import HTMLParser
+          root='https://app.buymeapie.com/'
+          def fetch(url):
+              u=urllib.parse.urlparse(url)
+              if u.scheme!='https' or u.netloc!='app.buymeapie.com': raise ValueError('not first-party')
+              with urllib.request.urlopen(url,timeout=20) as r: return r.read(4000000).decode('utf-8','replace')
+          class Links(HTMLParser):
+              def __init__(self): super().__init__();self.css=[];self.scripts=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='link' and 'stylesheet' in a.get('rel','') and a.get('href'): self.css.append(urllib.parse.urljoin(root,a['href']))
+                  if tag=='script' and a.get('src'): self.scripts.append(urllib.parse.urljoin(root,a['src']))
+          html=fetch(root);p=Links();p.feed(html)
+          print('STYLES',p.css)
+          for m in re.finditer(r'.{0,80}(?:group_id|group_id_|group-color|groupColor).{0,100}',html,re.I):
+              print('HTML',m.group(0)[:200])
+          seen=set()
+          def css(url,depth=0):
+              if url in seen or depth>2 or len(seen)>20:return
+              seen.add(url)
+              try:s=fetch(url)
+              except Exception as e: print('CSS error',type(e).__name__);return
+              print('CSS',url,hashlib.sha256(s.encode()).hexdigest())
+              for m in re.finditer(r'@import\s+(?:url\()?["\']?([^"\'\s;)]+)',s):
+                  css(urllib.parse.urljoin(url,m.group(1)),depth+1)
+              for m in re.finditer(r'([^{}]+)\{([^{}]+)\}',s):
+                  sel,body=m.groups()
+                  if re.search(r'(?:group|color)[_\-]?\d+|(?:group|color)[_\-]?\{',sel,re.I) and re.search(r'(?:color|background|fill)\s*:',body,re.I):
+                      print('PALETTE',sel.strip()[-180:],'{'+body.strip()[:360]+'}')
+          for url in p.css:css(url)
+          PY
