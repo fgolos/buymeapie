@@ -19,3 +19,11 @@ test("verified bounded synthetic counter write",async()=>{const f=fixture();cons
 test("ignored upstream value is unconfirmed and not retried",async()=>{const f=fixture({ignore:true});await assert.rejects(f.ops.restore_product_use_count({...args,review_hash:(await f.reads.get_product({title,include_usage:true})).deletion_review.review_hash}),/unconfirmed/);assert.equal(f.writes.length,1);});
 test("invalid inputs and stale counter block writes",async()=>{for(const a of [{...args,title:"Ordinary",confirm_title:"Ordinary"},{...args,confirm_title:"wrong"},{...args,expected_use_count:1},{...args,target_use_count:101},{...args,target_use_count:0}]){const f=fixture();await assert.rejects(f.ops.restore_product_use_count({...a,review_hash:(await f.reads.get_product({title,include_usage:true})).deletion_review.review_hash}));assert.equal(f.writes.length,0);}});
 test("permanent, used or incompletely scanned products block writes",async()=>{for(const options of [{permanent:true},{items:[{id:"item",title,is_purchased:false}]},{items:[{id:"item",title,is_purchased:true}]},{failScan:true}]){const f=fixture(options);await assert.rejects(f.ops.restore_product_use_count({...args,review_hash:(await f.reads.get_product({title,include_usage:true})).deletion_review.review_hash}));assert.equal(f.writes.length,0);}});
+
+test("stale review and missing risk approval block writes",async()=>{
+ for(const patch of [{review_hash:"0".repeat(64)},{acknowledge_global_risk:false}]){
+  const f=fixture(),review=(await f.reads.get_product({title,include_usage:true})).deletion_review;
+  await assert.rejects(f.ops.restore_product_use_count({...args,review_hash:review.review_hash,...patch}));
+  assert.equal(f.writes.length,0);
+ }
+});
