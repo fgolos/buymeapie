@@ -32,7 +32,7 @@ const authChallenge=(required)=>'Bearer resource_metadata="'+issuer+'/.well-know
 const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path|Catalog )/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
 export default async function(req,res){noStore(res);const claims=accessClaims(req);if(!claims){res.setHeader("WWW-Authenticate",authChallenge(scope));return res.status(401).json({error:"Unauthorized"});}
 if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).end();}
-const server=new McpServer({name:"buymeapie-mcp",version:"0.5.3"});
+const server=new McpServer({name:"buymeapie-mcp",version:"0.5.4"});
 for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas){
  const required=write?[scope,writeScope]:[scope];
  server.registerTool(tool,{description,inputSchema,annotations:{readOnlyHint:!write,destructiveHint:destructive,idempotentHint:idempotent,openWorldHint:true},_meta:{securitySchemes:[{type:"oauth2",scopes:required}]}},async args=>{
