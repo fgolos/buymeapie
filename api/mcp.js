@@ -5,12 +5,18 @@ import {accessClaims,issuer,noStore,scope,writeScope} from "../lib/auth.js";
 import {shoppingOps} from "../lib/shopping.js";
 import {catalogOps} from "../lib/catalog.js";
 import {catalogWriteOps} from "../lib/catalog-write.js";
+import {get,put} from "@vercel/blob";
+import {catalogGuardOps} from "../lib/catalog-guard.js";
+import {guardAccount,blobGuardStore} from "../lib/catalog-guard-store.js";
 import {connectShoppingAPI} from "../lib/upstream.js";
 const id=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const name=z.string().trim().min(1).max(200);
 const exactName=z.string().min(1).max(200);
 const amount=z.string().max(200);
+const registry=z.array(z.object({title:z.string().min(1).max(1024),kind:z.enum(["alias","removed","retained"]),canonical_title:z.string().min(1).max(1024).optional(),note:z.string().max(500).optional()}).strict()).max(10000).optional();
 const schemas=[
+ ["get_catalog_health","Read-only catalog drift audit against the approved private baseline. Review exact added, missing, category and metadata changes, candidate aliases and warnings. Include snapshot for private export and initial review. Optional registry is a proposed full replacement, not a write.",{include_snapshot:z.boolean().optional(),registry},false,false,true],
+ ["accept_catalog_baseline","Persist only a separately owner-approved reviewed Catalog Guard baseline and decision registry; never changes shopping lists or products. First get_catalog_health, show exact reviewed changes and obtain explicit approval. Pass identical proposed registry (if supplied), version and review_hash; blocks drift, incomplete scans and concurrent acceptance.",{expected_version:z.number().int().min(0),review_hash:z.string().regex(/^[a-f0-9]{64}$/),confirm:z.literal("accept reviewed catalog baseline"),registry},true,false,false],
  ["restore_product_use_count","Restore a reviewed historical usage counter on an existing nonpermanent product with no visible list references. First get_product with include_usage:true; obtain explicit approval of exact title, old and target counts and global risk. Pass unchanged review_hash. No automatic retries.",{title:exactName,confirm_title:exactName,expected_use_count:z.number().int().min(0).max(99),target_use_count:z.number().int().min(1).max(100),review_hash:z.string().regex(/^[a-f0-9]{64}$/),acknowledge_global_risk:z.literal(true)},true,true,false],
  ["delete_product","Permanently delete an exact global dictionary product and potentially its active/purchased entries across all lists. First call get_product with include_usage:true and show deletion_review and affected lists to the user. Requires explicit approval of exact title, consequences and inaccessible shared-list risk. Pass the unchanged review_hash; blocks incomplete or stale reviews. Never use for deleting a list entry alone.",{title:exactName,confirm_title:exactName,review_hash:z.string().regex(/^[a-f0-9]{64}$/),acknowledge_global_risk:z.literal(true)},true,true,false],
  ["create_product","Explicitly create a global dictionary product with nonzero category observed on an existing product. Search first and obtain explicit confirmation of the exact new title and category. Does not add to a list. Refuses case-equivalent duplicates.",{title:exactName,confirm_title:exactName,group_id:z.number().int().min(1).max(28)},true,false,false],
@@ -32,13 +38,19 @@ const authChallenge=(required)=>'Bearer resource_metadata="'+issuer+'/.well-know
 const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path|Catalog )/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
 export default async function(req,res){noStore(res);const claims=accessClaims(req);if(!claims){res.setHeader("WWW-Authenticate",authChallenge(scope));return res.status(401).json({error:"Unauthorized"});}
 if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).end();}
-const server=new McpServer({name:"buymeapie-mcp",version:"0.5.6"});
+const server=new McpServer({name:"buymeapie-mcp",version:"0.6.0"});
 for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas){
  const required=write?[scope,writeScope]:[scope];
  server.registerTool(tool,{description,inputSchema,annotations:{readOnlyHint:!write,destructiveHint:destructive,idempotentHint:idempotent,openWorldHint:true},_meta:{securitySchemes:[{type:"oauth2",scopes:required}]}},async args=>{
  if(write&&!claims.scope.split(" ").includes(writeScope))return {isError:true,content:[{type:"text",text:"Write permission is required. Reauthorize with shopping.read and shopping.write. No change was made."}],_meta:{"mcp/www_authenticate":[authChallenge(required.join(" ")) + ', error="insufficient_scope", error_description="Grant shopping.write to manage your lists"']}};
- try{const api=await connectShoppingAPI();const result=await ({...shoppingOps(api),...catalogOps(api),...catalogWriteOps(api)})[tool](args??{});return {content:[{type:"text",text:JSON.stringify(result)}]};}
+ try{const api=await connectShoppingAPI();let result;
+ if(tool==="get_catalog_health"||tool==="accept_catalog_baseline"){
+  if(process.env.VERCEL_ENV!=="production")throw Error("Catalog Guard: private catalog baseline tools are production-only.");
+  const account=guardAccount(issuer,process.env.BUYMEAPIE_USERNAME);
+  result=await catalogGuardOps(api,blobGuardStore({get,put},account),{account})[tool](args??{});
+ }else result=await ({...shoppingOps(api),...catalogOps(api),...catalogWriteOps(api)})[tool](args??{});return {content:[{type:"text",text:JSON.stringify(result)}]};}
  catch(e){return {isError:true,content:[{type:"text",text:safeError(e)}]};}
  });
 }
 const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});res.on("close",()=>{void transport.close();void server.close();});try{await server.connect(transport);await transport.handleRequest(req,res,req.body);}catch{if(!res.headersSent)res.status(500).json({jsonrpc:"2.0",id:null,error:{code:-32603,message:"Internal error"}});}}
+

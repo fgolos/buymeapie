@@ -9,10 +9,12 @@ An unofficial, self-hosted, single-owner MCP adapter for Buy Me a Pie shopping l
 - Read-back verification of writes, duplicate protection and explicit deletion confirmation.
 - Optional catalog-first shopping and recipe-transfer workflow instructions under `skills/`.
 
+- Catalog Guard: private versioned baseline, deterministic read-only drift report and explicit reviewed baseline acceptance ([#11](https://github.com/fgolos/buymeapie/issues/11)).
+
 ## Development
 Node.js 22. Run `node --test tests/*.test.js` for offline tests; no account or secrets required. Install runtime dependencies with `npm install` for deployment. See [deployment and security](docs/architecture.md), [UAT](docs/uat.md) and [roadmap](docs/roadmap.md).
 
-Catalog reads in v0.4.0 passed authenticated production UAT. Server v0.5.6 includes reviewed deletion, opt-in categorized list creation and guarded historical counter restoration. Live validation and limitations are documented in Issues #2, #3 and #14 and the [catalog audit workflow](docs/catalog-audit.md). The instance-specific OAuth issuer is configured by `MCP_PUBLIC_ORIGIN`. Private app bindings, account data and credentials remain excluded.
+Catalog reads in v0.4.0 passed authenticated production UAT. Server v0.6.0 includes reviewed deletion, opt-in categorized list creation and guarded historical counter restoration. Live validation and limitations are documented in Issues #2, #3 and #14 and the [catalog audit workflow](docs/catalog-audit.md). The instance-specific OAuth issuer is configured by `MCP_PUBLIC_ORIGIN`. Private app bindings, account data and credentials remain excluded.
 
 New products require explicit creation with a nonzero group already observed on an existing product; `add_item` rejects unknown titles by default; explicitly approved categorized creation is available via `create_missing_product`. v0.5.5 returns explicit partial-success diagnostics and a separately approved category-recovery proposal when a categorized POST persists only part of the intended state (#12). The list read tool also exposes the observed per-entry group separately from the dictionary group (null if unavailable). Category updates require exact confirmation and expected old group. Guarded global deletion requires a fresh usage review and explicit confirmation of global risk. Historical counter restoration is bounded and requires a separate fresh review and explicit approval. Native rename/merge and category CRUD are not exposed. See [catalog discovery](docs/catalog-api.md) and [catalog write contract](docs/catalog-writes.md).
 
