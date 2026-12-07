@@ -19,7 +19,7 @@ const schemas=[
  ["list_categories","Read observed product counts by group_id and the web client's color palette. Group 0 is uncategorized; account entitlements and semantic labels are not verified.",{},false,false,true],
  ["get_product","Find a dictionary product by its exact case-sensitive title. Optional usage scan covers accessible lists only, including purchased entries; returns deletion_review for explicit global deletion; never proves global coverage.",{title:z.string().min(1).max(1024),include_usage:z.boolean().optional()},false,false,true],
  ["list_shopping_lists","Read shopping lists, names and counts.",{},false,false,true],
- ["get_list_items","Read active and purchased items in the specified list. Use a list ID from list_shopping_lists.",{list_id:id},false,false,true],
+ ["get_list_items","Read active and purchased items in the specified list, including observed list_group_id (null if unknown); this is not the global catalog group. Use a list ID from list_shopping_lists.",{list_id:id},false,false,true],
  ["create_list","Create a shopping list with a unique name. If the list already exists, return it without changing anything.",{name},true,false,false],
  ["rename_list","Rename a list; refuse if its existing sharing information is not available. Never change sharing.",{list_id:id,name},true,false,true],
  ["delete_list","Permanently delete a shopping list and its items. Use only after the user explicitly confirms the exact list name and item count.",{list_id:id,confirm_name:exactName,expected_item_count:z.number().int().min(0)},true,true,false],
@@ -32,7 +32,7 @@ const authChallenge=(required)=>'Bearer resource_metadata="'+issuer+'/.well-know
 const safeError=e=>e instanceof Error&&/^(Buy Me a Pie |Unexpected upstream|Shopping list not found|Shopping item not found|Confirmation name|Specify at least|Multiple existing|Another list|Rename blocked|List item count changed|Matching item already|An active item already|Write outcome unconfirmed|Invalid shopping API path|Catalog )/.test(e.message)?e.message:"Upstream request failed. Read the current list before retrying any write.";
 export default async function(req,res){noStore(res);const claims=accessClaims(req);if(!claims){res.setHeader("WWW-Authenticate",authChallenge(scope));return res.status(401).json({error:"Unauthorized"});}
 if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).end();}
-const server=new McpServer({name:"buymeapie-mcp",version:"0.5.5"});
+const server=new McpServer({name:"buymeapie-mcp",version:"0.5.6"});
 for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas){
  const required=write?[scope,writeScope]:[scope];
  server.registerTool(tool,{description,inputSchema,annotations:{readOnlyHint:!write,destructiveHint:destructive,idempotentHint:idempotent,openWorldHint:true},_meta:{securitySchemes:[{type:"oauth2",scopes:required}]}},async args=>{
