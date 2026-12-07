@@ -1,1 +1,1 @@
-export default function(req,res){res.setHeader("Cache-Control","no-store");if(req.method!=="GET")return res.status(405).end();res.json({service:"buymeapie-mcp",version:"0.6.0",mode:"scoped-read-write",auth:"oauth",tools:18});}
+export default function(req,res){res.setHeader("Cache-Control","no-store");if(req.method!=="GET")return res.status(405).end();res.json({service:"buymeapie-mcp",version:"0.6.1",mode:"scoped-read-write",auth:"oauth",tools:18});}

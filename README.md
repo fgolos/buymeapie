@@ -12,7 +12,7 @@ An unofficial, self-hosted, single-owner MCP adapter for Buy Me a Pie shopping l
 - Catalog Guard: private versioned baseline, deterministic read-only drift report and explicit reviewed baseline acceptance ([#11](https://github.com/fgolos/buymeapie/issues/11)).
 
 ## Development
-Node.js 22. Run `node --test tests/*.test.js` for offline tests; no account or secrets required. Install runtime dependencies with `npm install` for deployment. See [deployment and security](docs/architecture.md), [UAT](docs/uat.md) and [roadmap](docs/roadmap.md).
+Node.js 22. Run `npm ci --ignore-scripts` then `node --test tests/*.test.js` for offline and loopback HTTP tests; no account or secrets required. See [release gate](docs/release-gate.md) before deploying. See [deployment and security](docs/architecture.md), [UAT](docs/uat.md) and [roadmap](docs/roadmap.md).
 
 Catalog reads in v0.4.0 passed authenticated production UAT. Server v0.6.0 includes reviewed deletion, opt-in categorized list creation and guarded historical counter restoration. Live validation and limitations are documented in Issues #2, #3 and #14 and the [catalog audit workflow](docs/catalog-audit.md). The instance-specific OAuth issuer is configured by `MCP_PUBLIC_ORIGIN`. Private app bindings, account data and credentials remain excluded.
 
