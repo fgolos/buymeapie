@@ -1,6 +1,6 @@
 # Architecture and deployment
 
-Unofficial single-owner integration: MCP Streamable HTTP on Node.js 22/Vercel Functions -> Buy Me a Pie web API. The adapter authenticates with username and PIN and session cookies. It does not keep a copy of shopping data. Private Vercel Blob stores single-use authorization code records.
+Unofficial single-owner integration: MCP Streamable HTTP on Node.js 22/Vercel Functions -> Buy Me a Pie web API. The adapter authenticates with username and PIN and session cookies. Private Vercel Blob stores single-use authorization code records and, only after explicit owner acceptance, the Catalog Guard baseline and decision registry. No shopping-list entry or quantity is persisted by Catalog Guard. The baseline is namespaced by a hash of configured origin and upstream account, private, versioned, and never logged. See [Catalog Guard](catalog-guard.md).
 
 Configure a dedicated Vercel project and private Blob store. Set MCP_PUBLIC_ORIGIN to your exact HTTPS deployment origin (no path or credentials), BUYMEAPIE_USERNAME and BUYMEAPIE_PIN as sensitive values, MCP_ACCESS_TOKEN to a securely generated random secret of at least 32 characters, and BLOB_READ_WRITE_TOKEN through private Blob integration. Never commit real values.
 
