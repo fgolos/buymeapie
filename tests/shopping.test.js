@@ -35,3 +35,14 @@ test('mark bought and unbought',async()=>{const {ops}=fixture();assert.equal((aw
 test('wrong delete confirmations cause no write',async()=>{const f=fixture();await assert.rejects(f.ops.delete_item({list_id:l1,item_id:i1,confirm_name:'Eggs'}),/Confirmation name/);await assert.rejects(f.ops.delete_list({list_id:l1,confirm_name:'Test',expected_item_count:999}),/count changed/);assert.equal(f.writes(),0);});
 test('delete item then empty list; verify both',async()=>{const {ops}=fixture();assert.equal((await ops.delete_item({list_id:l1,item_id:i1,confirm_name:'Milk'})).status,'deleted');assert.deepEqual(await ops.get_list_items({list_id:l1}),[]);assert.equal((await ops.delete_list({list_id:l1,confirm_name:'Test',expected_item_count:0})).status,'deleted');assert.equal((await ops.list_shopping_lists()).some(x=>x.id===l1),false);});
 test('ambiguous failure never retries a write',async()=>{const f=fixture();f.failNext();await assert.rejects(f.ops.create_list({name:'Failure'}),/outcome unconfirmed/);assert.equal(f.writes(),1);});
+
+test('list reads expose observed entry group separately from catalog and preserve unknown',async()=>{
+  const items=[{id:'one',title:'Synthetic',group_id:4,is_purchased:false},
+    {id:'two',title:'No field',is_purchased:true},{id:'three',title:'Uncategorized',group_id:0,is_purchased:false},
+    {id:'four',title:'Invalid field',group_id:"4",is_purchased:false}];
+  const reads=[];
+  const ops=shoppingOps(async(method,path)=>{reads.push([method,path]);assert.equal(method,'GET');assert.equal(path,'/lists/l1/items');return items;});
+  const result=await ops.get_list_items({list_id:'l1'});
+  assert.deepEqual(result.map(r=>r.list_group_id),[4,null,0,null]);
+  assert.deepEqual(reads,[['GET','/lists/l1/items']]);
+});
