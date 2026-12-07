@@ -5,13 +5,13 @@ import {catalogWriteOps,catalogProductPath} from "../lib/catalog-write.js";
 import {isAllowedShoppingRequest} from "../lib/upstream.js";
 function fixture(opts={}){
  const catalog=[{title:"Soy sauce",group_id:3,permanent:true,use_count:10},{title:"Rice",group_id:4,permanent:true,use_count:20},{title:"Chicken",group_id:5,permanent:true,use_count:30},{title:"Bread white",group_id:12,permanent:true,use_count:100},{title:"Unknown",group_id:null,permanent:false,use_count:0},{title:"Unsorted",group_id:0,permanent:false,use_count:1}];
- const items=structuredClone(opts.items??[]),calls=[];let seq=0;
+ const items=structuredClone(opts.items??[]),calls=[];let seq=0,posted=false,catalogReads=0,listReads=0;
  const api=async(method,path,body)=>{
   calls.push({method,path,body:structuredClone(body)});
   if(method==="GET"){
-   if(path==="/unique_items"){if(opts.failCatalog)throw Error("catalog unavailable");return structuredClone(catalog);}
+   if(path==="/unique_items"){if(opts.failCatalog||posted&&opts.failPostCatalogRead)throw Error("catalog unavailable");if(posted){catalogReads++;if(opts.delayedCatalog&&catalogReads===1)return structuredClone(catalog.filter(x=>x.title!=="New ingredient"));if(opts.categoryDrift&&catalogReads===2)catalog.find(x=>x.title==="New ingredient").group_id=0;if(opts.metadataDrift&&catalogReads===2)catalog.find(x=>x.title==="New ingredient").use_count++;}return structuredClone(catalog);}
    if(path==="/lists")return [{id:"l1",name:"Synthetic test list"}];
-   if(path==="/lists/l1/items")return structuredClone(items);
+   if(path==="/lists/l1/items"){if(posted&&opts.failPostListRead)throw Error("list unavailable");if(posted&&opts.delayedList&&++listReads===1)return [];return structuredClone(items);}
   }
   if(method==="PUT"&&path.startsWith("/unique_items/")){
    const title=decodeURIComponent(path.split("/").at(-1)),old=catalog.find(x=>x.title===title);
@@ -20,9 +20,10 @@ function fixture(opts={}){
    if(opts.failAfterWrite)throw Error("timeout after write");return null;
   }
   if(method==="POST"&&path==="/lists/l1/items"){
-   let p=catalog.find(x=>x.title===body.title);if(!p){if(!opts.explicitCreation)throw Error("unintended catalog creation");p={title:body.title,group_id:opts.wrongNewGroup?0:body.group_id,permanent:false,use_count:0};catalog.push(p);}
-   p.use_count++;if(opts.corruptCategory)p.group_id=0;
-   const r={...body,id:"n"+(++seq)};items.push(r);return structuredClone(r);
+   posted=true;if(opts.rejectPost)throw Error("timeout before write");
+   let p=catalog.find(x=>x.title===body.title);if(!p){if(!opts.explicitCreation)throw Error("unintended catalog creation");p={title:body.title,group_id:opts.wrongNewGroup??body.group_id,permanent:false,use_count:0};catalog.push(p);}
+   p.use_count++;if(opts.corruptCategory)p.group_id=0;if(opts.missingNewMetadata)delete p.permanent;
+   const r={...body,id:"n"+(++seq)};if(!opts.catalogOnly)items.push(r);if(opts.duplicatePost)items.push({...r,id:"duplicate"});if(opts.timeoutPost)throw Error("timeout after POST");return structuredClone(r);
   }
   if(method==="PUT"&&path.startsWith("/lists/l1/items/")){
    const r=items.find(x=>x.id===path.split("/").at(-1));if(!r)throw Error("missing item");
@@ -136,7 +137,66 @@ test("explicit categorized add creates missing product and list item; default gu
  const r=await f.shop.add_item(args);assert.equal(r.catalog_created,true);assert.equal(r.catalog_product.group_id,3);assert.equal(r.item.amount,"2 tbsp");assert.equal(f.writes().length,1);assert.equal(f.items.length,1);
  await assert.rejects(f.shop.add_item(args),/already exists/);assert.equal(f.writes().length,1);
 });
-test("explicit categorized add fails closed on upstream wrong category, without retry or cleanup",async()=>{
- const f=fixture({explicitCreation:true,wrongNewGroup:true}),name="New ingredient";
- await assert.rejects(f.shop.add_item({list_id:l,name,create_missing_product:{confirm_title:name,group_id:3}}),/outcome unconfirmed/);assert.equal(f.writes().length,1);assert.equal(f.items.length,1);
+
+
+const newArgs={list_id:l,name:"New ingredient",amount:"2 tbsp",create_missing_product:{confirm_title:"New ingredient",group_id:3}};
+test("group zero partial success proposes separately approved guarded recovery, never another POST",async()=>{
+ const f=fixture({explicitCreation:true,wrongNewGroup:0});
+ const r=await f.shop.add_item(newArgs);
+ assert.equal(r.status,"partial_success");assert.equal(r.requested_group_id,3);assert.equal(r.observed_group_id,0);
+ assert.deepEqual(r.item,{id:"n1",name:"New ingredient",amount:"2 tbsp",purchased:false});
+ assert.equal(r.verification.list,"verified");assert.equal(r.verification.catalog,"category_mismatch");
+ assert.equal(r.recovery.action,"review_category_update");assert.equal(r.recovery.requires_explicit_approval,true);
+ assert.deepEqual(r.recovery.proposed_update,{title:newArgs.name,confirm_title:newArgs.name,expected_group_id:0,group_id:3});
+ assert.equal(f.writes().length,1);
+ // The caller would first re-read and obtain separate owner approval; the
+ // existing guarded category tool performs exactly one authorized PUT.
+ const before=structuredClone(f.items),old=structuredClone(r.catalog_product);
+ const updated=await f.ops.update_product(r.recovery.proposed_update);
+ assert.equal(updated.product.group_id,3);assert.equal(updated.product.use_count,old.use_count);assert.equal(updated.product.permanent,old.permanent);
+ assert.deepEqual(f.items,before);assert.deepEqual(f.writes().map(x=>x.method),["POST","PUT"]);
+ await assert.rejects(f.shop.add_item(newArgs),/already exists/);
+ assert.equal(f.writes().length,2);
+});
+test("delayed catalog/list visibility is reconciled using only one extra read pair",async()=>{
+ const f=fixture({explicitCreation:true,delayedCatalog:true,delayedList:true});
+ const r=await f.shop.add_item(newArgs);assert.equal(r.status,"added");assert.equal(r.verification.readback_attempts,2);
+ assert.equal(f.writes().length,1);assert.equal(f.items.length,1);
+});
+test("lost POST response reconciles the verified state, never resends POST",async()=>{
+ const f=fixture({explicitCreation:true,timeoutPost:true});const r=await f.shop.add_item(newArgs);
+ assert.equal(r.status,"added");assert.equal(r.verification.post_acknowledged,false);assert.equal(f.writes().length,1);
+ const g=fixture({explicitCreation:true,timeoutPost:true,wrongNewGroup:0});const p=await g.shop.add_item(newArgs);
+ assert.equal(p.status,"partial_success");assert.equal(p.recovery.action,"review_category_update");assert.equal(g.writes().length,1);
+});
+test("timeout with no observed effect remains unknown, never retries write",async()=>{
+ const f=fixture({rejectPost:true});await assert.rejects(f.shop.add_item(newArgs),/outcome unconfirmed/);assert.equal(f.writes().length,1);assert.equal(f.items.length,0);
+});
+test("nonzero category conflict and concurrent duplicate never propose automatic recovery",async()=>{
+ for(const opts of [{wrongNewGroup:4},{wrongNewGroup:0,duplicatePost:true}]){
+  const f=fixture({explicitCreation:true,...opts});const r=await f.shop.add_item(newArgs);
+  assert.equal(r.status,"partial_success");assert.equal(r.recovery.action,"reconcile_read_only");assert.equal(f.writes().length,1);
+ }
+});
+test("list and catalog read failures are independently reported; catalog-only creation never claims list success",async()=>{
+ for(const [opts,list,catalog] of [[{failPostCatalogRead:true},"verified","unverified"],[{failPostListRead:true},"unverified","verified"],[{catalogOnly:true},"absent","verified"]]){
+  const f=fixture({explicitCreation:true,...opts});const r=await f.shop.add_item(newArgs);
+  assert.equal(r.status,"partial_success");assert.equal(r.verification.list,list);assert.equal(r.verification.catalog,catalog);
+  assert.equal(r.recovery.action,"reconcile_read_only");assert.equal(f.writes().length,1);
+ }
+});
+test("reviewed recovery rejects stale categories and does not duplicate purchase on failed PUT",async()=>{
+ const f=fixture({explicitCreation:true,wrongNewGroup:0});const r=await f.shop.add_item(newArgs);
+ f.catalog.find(x=>x.title===newArgs.name).group_id=4;
+ await assert.rejects(f.ops.update_product(r.recovery.proposed_update),/category changed/);assert.equal(f.writes().length,1);
+ const g=fixture({explicitCreation:true,wrongNewGroup:0,ignoreCatalogWrite:true});const p=await g.shop.add_item(newArgs);
+ await assert.rejects(g.ops.update_product(p.recovery.proposed_update),/outcome unconfirmed/);
+ assert.deepEqual(g.writes().map(x=>x.method),["POST","PUT"]);assert.equal(g.items.length,1);assert.equal(g.catalog.find(x=>x.title===newArgs.name).group_id,0);
+});
+
+test("concurrent category or metadata drift prevents a recovery proposal",async()=>{
+ for(const opts of [{categoryDrift:true,delayedList:true},{wrongNewGroup:0,metadataDrift:true},{wrongNewGroup:0,missingNewMetadata:true}]){
+  const f=fixture({explicitCreation:true,...opts}),r=await f.shop.add_item(newArgs);
+  assert.equal(r.status,"partial_success");assert.equal(r.recovery.action,"reconcile_read_only");assert.equal(f.writes().length,1);
+ }
 });
