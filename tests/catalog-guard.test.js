@@ -2,8 +2,9 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {catalogGuardOps} from "../lib/catalog-guard.js";
 import {blobGuardStore,guardAccount} from "../lib/catalog-guard-store.js";
-import {BlobPreconditionFailedError} from "@vercel/blob";
 
+class BlobPreconditionFailedError extends Error{}
+const testBlobGuardStore=(dependencies,account)=>blobGuardStore({...dependencies,isPreconditionFailed:error=>error instanceof BlobPreconditionFailedError},account);
 const account=guardAccount("https://example.invalid","synthetic");
 const product=(title,group_id=4,use_count=1,permanent=false)=>({title,group_id,use_count,permanent});
 const initial=[product("Rice"),product("Milk",7,3,true)];
@@ -108,7 +109,7 @@ test("valid competing baseline wins CAS and preserves an exact v1 archive",async
   }
   map.set(path,{body,etag:"etag-"+(++sequence)});
  };
- const store=blobGuardStore({get,put},account),catalog=[...initial];
+ const store=testBlobGuardStore({get,put},account),catalog=[...initial];
  const api=async()=>structuredClone(catalog);
  const ops=catalogGuardOps(api,store,{account,now:()=>"2026-01-01T00:00:00Z"});
  const firstReview=await ops.get_catalog_health({});
@@ -137,7 +138,7 @@ test("private store is account isolated, archives old version and uses condition
  const map=new Map(),calls=[];
  const get=async(path,opts)=>{calls.push(["get",path,opts]);const v=map.get(path);return v?{statusCode:200,blob:{etag:v.etag},stream:new Blob([v.body]).stream()}:null;};
  let seq=0;const put=async(path,body,opts)=>{calls.push(["put",path,opts]);const old=map.get(path);if(old&&(!opts.allowOverwrite||opts.ifMatch!==old.etag))throw new BlobPreconditionFailedError();map.set(path,{body,etag:"e"+(++seq)});};
- const s=blobGuardStore({get,put},account),other=blobGuardStore({get,put},guardAccount("https://example.invalid","other"));
+ const s=testBlobGuardStore({get,put},account),other=testBlobGuardStore({get,put},guardAccount("https://example.invalid","other"));
  assert.equal(await s.read(),null);await s.save({version:1},null);const prev=await s.read();assert.equal(await other.read(),null);await s.save({version:2},prev);assert.equal((await s.read()).snapshot.version,2);
  const archive=map.get("catalog-guard/v1/"+account+"/history/1.json");assert.deepEqual(JSON.parse(archive.body),prev.snapshot);
  assert(calls.some(([m,p,o])=>m==="put"&&p.endsWith("/history/1.json")&&o.allowOverwrite===false));assert(calls.some(([m,p,o])=>m==="put"&&p.endsWith("/current.json")&&o.ifMatch===prev.etag));assert(calls.every(([,p,o])=>o.access==="private"&&!p.includes("synthetic")));await assert.rejects(s.save({version:3},prev),{name:"CatalogGuardConcurrentWriteError"});
@@ -153,7 +154,7 @@ test("Vercel Blob precondition failure is reported as a concurrent baseline upda
   const value=map.get(path);
   return value?{statusCode:200,blob:{etag:value.etag},stream:new Blob([value.body]).stream()}:null;
  };
- const store=blobGuardStore({get,put},account);
+ const store=testBlobGuardStore({get,put},account);
  const previous={schema:1,account,version:1,captured_at:"2026-01-01T00:00:00Z",products:initial,group_counts:counts(initial),registry:[]};
  function counts(products){return products.reduce((result,p)=>{const key=String(p.group_id);result[key]=(result[key]??0)+1;return result;},{});}
  await store.save(previous,null);
@@ -163,10 +164,10 @@ test("Vercel Blob precondition failure is reported as a concurrent baseline upda
 });
 test("archive creation and verification failures have sanitized stage diagnostics",async()=>{
  const previous={snapshot:{version:1},etag:"etag-1"},next={version:2};
- const createStore=blobGuardStore({get:async()=>null,put:async()=>{throw Error("synthetic private failure");}},account);
+ const createStore=testBlobGuardStore({get:async()=>null,put:async()=>{throw Error("synthetic private failure");}},account);
  await assert.rejects(createStore.save(next,previous),/archive creation failed/);
  let archiveReads=0;
- const verifyStore=blobGuardStore({
+ const verifyStore=testBlobGuardStore({
   get:async()=>{if(++archiveReads===1)return null;throw Error("synthetic private failure");},
   put:async()=>{throw Error("synthetic private failure");}
  },account);
@@ -182,7 +183,7 @@ test("conditional current write failures identify their stage",async()=>{
   if(path.endsWith("/current.json")&&opts.ifMatch)throw Error("synthetic private failure");
   map.set(path,{body,etag:"etag-"+(++sequence)});
  };
- const store=blobGuardStore({get,put},account);
+ const store=testBlobGuardStore({get,put},account);
  await store.save({version:1},null);
  const previous=await store.read();
  await assert.rejects(store.save({version:2},previous),/conditional current\.json write failed/);

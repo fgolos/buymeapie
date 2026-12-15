@@ -5,7 +5,7 @@ import {accessClaims,issuer,noStore,scope,writeScope} from "../lib/auth.js";
 import {shoppingOps} from "../lib/shopping.js";
 import {catalogOps} from "../lib/catalog.js";
 import {catalogWriteOps} from "../lib/catalog-write.js";
-import {get,put} from "@vercel/blob";
+import {BlobPreconditionFailedError,get,put} from "@vercel/blob";
 import {catalogGuardOps} from "../lib/catalog-guard.js";
 import {guardAccount,blobGuardStore} from "../lib/catalog-guard-store.js";
 import {connectShoppingAPI} from "../lib/upstream.js";
@@ -47,7 +47,7 @@ for(const [tool,description,inputSchema,write,destructive,idempotent] of schemas
  if(tool==="get_catalog_health"||tool==="accept_catalog_baseline"){
   if(process.env.VERCEL_ENV!=="production")throw Error("Catalog Guard: private catalog baseline tools are production-only.");
   const account=guardAccount(issuer,process.env.BUYMEAPIE_USERNAME);
-  result=await catalogGuardOps(api,blobGuardStore({get,put},account),{account})[tool](args??{});
+  result=await catalogGuardOps(api,blobGuardStore({get,put,isPreconditionFailed:error=>error instanceof BlobPreconditionFailedError},account),{account})[tool](args??{});
  }else result=await ({...shoppingOps(api),...catalogOps(api),...catalogWriteOps(api)})[tool](args??{});return {content:[{type:"text",text:JSON.stringify(result)}]};}
  catch(e){return {isError:true,content:[{type:"text",text:safeError(e)}]};}
  });
