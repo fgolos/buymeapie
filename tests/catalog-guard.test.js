@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {catalogGuardOps} from "../lib/catalog-guard.js";
 import {blobGuardStore,guardAccount} from "../lib/catalog-guard-store.js";
+import {BlobPreconditionFailedError} from "@vercel/blob";
 
 const account=guardAccount("https://example.invalid","synthetic");
 const product=(title,group_id=4,use_count=1,permanent=false)=>({title,group_id,use_count,permanent});
@@ -103,9 +104,7 @@ test("valid competing baseline wins CAS and preserves an exact v1 archive",async
   const old=map.get(path);
   if(path.endsWith("/current.json"))currentAttempts++;
   if(old&&(!opts.allowOverwrite||opts.ifMatch!==old.etag)){
-   const error=new Error("Precondition failed: ETag mismatch.");
-   error.name="BlobPreconditionFailedError";
-   throw error;
+   throw new BlobPreconditionFailedError();
   }
   map.set(path,{body,etag:"etag-"+(++sequence)});
  };
@@ -137,7 +136,7 @@ test("valid competing baseline wins CAS and preserves an exact v1 archive",async
 test("private store is account isolated, archives old version and uses conditional overwrite",async()=>{
  const map=new Map(),calls=[];
  const get=async(path,opts)=>{calls.push(["get",path,opts]);const v=map.get(path);return v?{statusCode:200,blob:{etag:v.etag},stream:new Blob([v.body]).stream()}:null;};
- let seq=0;const put=async(path,body,opts)=>{calls.push(["put",path,opts]);const old=map.get(path);if(old&&(!opts.allowOverwrite||opts.ifMatch!==old.etag)){const error=Error("Precondition failed: ETag mismatch.");error.name="BlobPreconditionFailedError";throw error;}map.set(path,{body,etag:"e"+(++seq)});};
+ let seq=0;const put=async(path,body,opts)=>{calls.push(["put",path,opts]);const old=map.get(path);if(old&&(!opts.allowOverwrite||opts.ifMatch!==old.etag))throw new BlobPreconditionFailedError();map.set(path,{body,etag:"e"+(++seq)});};
  const s=blobGuardStore({get,put},account),other=blobGuardStore({get,put},guardAccount("https://example.invalid","other"));
  assert.equal(await s.read(),null);await s.save({version:1},null);const prev=await s.read();assert.equal(await other.read(),null);await s.save({version:2},prev);assert.equal((await s.read()).snapshot.version,2);
  const archive=map.get("catalog-guard/v1/"+account+"/history/1.json");assert.deepEqual(JSON.parse(archive.body),prev.snapshot);
@@ -146,9 +145,7 @@ test("private store is account isolated, archives old version and uses condition
 test("Vercel Blob precondition failure is reported as a concurrent baseline update",async()=>{
  const map=new Map(),put=async(path,body,opts)=>{
   if(path.endsWith("/current.json")&&opts.ifMatch){
-   const error=new Error("Precondition failed: ETag mismatch.");
-   error.name="BlobPreconditionFailedError";
-   throw error;
+   throw new BlobPreconditionFailedError();
   }
   map.set(path,{body,etag:"etag-1"});
  };
