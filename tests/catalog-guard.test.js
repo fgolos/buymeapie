@@ -61,8 +61,31 @@ test("stale hash, version, registry and invalid confirmation cause no baseline s
 test("missing alias canonical target warns without dropping baseline",async()=>{
  const f=await seeded();const registry=[{title:"RICE",kind:"alias",canonical_title:"Rice"}];await accept(f,await f.ops.get_catalog_health({registry}),registry);f.set([initial[1]]);const r=await f.ops.get_catalog_health({});assert(r.warnings.includes("alias_canonical_missing"));assert.equal(r.ready_to_accept,false);assert.equal(f.stored().snapshot.version,2);
 });
-test("concurrent storage failure does not advance readback or retry",async()=>{
- const f=await seeded();f.set([...initial,product("Oats")]);const r=await f.ops.get_catalog_health({});f.conflict();await assert.rejects(accept(f,r),/unconfirmed or concurrent/);assert.equal(f.writes(),1);
+test("failed storage write leaves the previous baseline and reports uncertain outcome",async()=>{
+ const f=await seeded();f.set([...initial,product("Oats")]);const r=await f.ops.get_catalog_health({});f.conflict();await assert.rejects(accept(f,r),/save outcome unconfirmed/);assert.equal(f.writes(),1);
+});
+test("successful write followed by a transient save error is verified and accepted",async()=>{
+ const f=await seeded();f.set([...initial,product("Oats")]);const r=await f.ops.get_catalog_health({});
+ const originalSave=f.store.save;
+ f.store.save=async(next,previous)=>{
+  await originalSave(next,previous);
+  throw Error("network timeout after commit");
+ };
+ const result=await accept(f,r);
+ assert.equal(result.status,"accepted");
+ assert.equal(result.baseline_version,2);
+ assert.equal((await f.ops.get_catalog_health({})).status,"healthy");
+});
+test("concurrent baseline update is rejected without overwriting the newer baseline",async()=>{
+ const f=await seeded();f.set([...initial,product("Oats")]);const r=await f.ops.get_catalog_health({});
+ f.store.save=async()=>{
+  f.store.read=async()=>structuredClone({
+   snapshot:{schema:1,account,version:2,captured_at:"2026-01-02T00:00:00Z",products:[...initial,product("Oats")],group_counts:{4:3,7:1},registry:[]},
+   etag:"v2"
+  });
+  throw Error("store request failed");
+ };
+ await assert.rejects(accept(f,r),/changed concurrently/);
 });
 test("private store is account isolated, archives old version and uses conditional overwrite",async()=>{
  const map=new Map(),calls=[];
@@ -70,6 +93,27 @@ test("private store is account isolated, archives old version and uses condition
  let seq=0;const put=async(path,body,opts)=>{calls.push(["put",path,opts]);const old=map.get(path);if(old&&(!opts.allowOverwrite||opts.ifMatch!==old.etag))throw Error("conflict");map.set(path,{body,etag:"e"+(++seq)});};
  const s=blobGuardStore({get,put},account),other=blobGuardStore({get,put},guardAccount("https://example.invalid","other"));
  assert.equal(await s.read(),null);await s.save({version:1},null);const prev=await s.read();assert.equal(await other.read(),null);await s.save({version:2},prev);assert.equal((await s.read()).snapshot.version,2);assert(calls.some(([m,p,o])=>m==="put"&&p.endsWith("/history/1.json")&&o.allowOverwrite===false));assert(calls.some(([m,p,o])=>m==="put"&&p.endsWith("/current.json")&&o.ifMatch===prev.etag));assert(calls.every(([,p,o])=>o.access==="private"&&!p.includes("synthetic")));await assert.rejects(s.save({version:3},prev),/conflict/);
+});
+test("Vercel Blob precondition failure is reported as a concurrent baseline update",async()=>{
+ const map=new Map(),put=async(path,body,opts)=>{
+  if(path.endsWith("/current.json")&&opts.ifMatch){
+   const error=new Error("Precondition failed: ETag mismatch.");
+   error.name="BlobPreconditionFailedError";
+   throw error;
+  }
+  map.set(path,{body,etag:"etag-1"});
+ };
+ const get=async(path)=>{
+  const value=map.get(path);
+  return value?{statusCode:200,blob:{etag:value.etag},stream:new Blob([value.body]).stream()}:null;
+ };
+ const store=blobGuardStore({get,put},account);
+ const previous={schema:1,account,version:1,captured_at:"2026-01-01T00:00:00Z",products:initial,group_counts:counts(initial),registry:[]};
+ function counts(products){return products.reduce((result,p)=>{const key=String(p.group_id);result[key]=(result[key]??0)+1;return result;},{});}
+ await store.save(previous,null);
+ const loaded=await store.read();
+ await assert.rejects(store.save({...previous,version:2},loaded),{name:"CatalogGuardConcurrentWriteError"});
+ assert.equal((await store.read()).snapshot.version,1);
 });
 test("corrupt or foreign baseline never silently treated as absent",async()=>{
  const f=await seeded();const bad=structuredClone(f.stored());bad.snapshot.account=guardAccount("https://example.invalid","foreign");
